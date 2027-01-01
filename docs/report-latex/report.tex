@@ -1,0 +1,402 @@
+\documentclass[11pt,a4paper]{report}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[english]{babel}
+\usepackage[a4paper,margin=2.4cm,headheight=14pt]{geometry}
+\usepackage{microtype}
+\usepackage{graphicx}
+\usepackage[table]{xcolor}
+\usepackage{booktabs,array,tabularx,longtable}
+\usepackage{enumitem}
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\usepackage{caption}
+\usepackage{float}
+\usepackage{pdflscape}
+\usepackage{listings}
+\usepackage[most]{tcolorbox}
+\usepackage{url}
+\usepackage[hidelinks,pdftitle={CloudOps Manager - AWS Architecture Project Report},pdfauthor={Mohamed Aziz El Hamrouni, Hela Oueslati, Youssef}]{hyperref}
+
+\definecolor{awsnavy}{HTML}{232F3E}
+\definecolor{awsorange}{HTML}{ED7100}
+\definecolor{lightgrey}{HTML}{F3F4F6}
+\definecolor{rowgrey}{HTML}{F6F8FA}
+
+\titleformat{\chapter}[hang]{\bfseries\Huge\color{awsnavy}}{\thechapter}{0.6em}{}[\vspace{2pt}{\color{awsorange}\titlerule[1.5pt]}]
+\titlespacing*{\chapter}{0pt}{-10pt}{22pt}
+\titleformat{\section}{\bfseries\Large\color{awsnavy}}{\thesection}{0.6em}{}
+\titleformat{\subsection}{\bfseries\large\color{awsorange}}{\thesubsection}{0.6em}{}
+\setlength{\parskip}{0.55em}\setlength{\parindent}{0pt}
+\renewcommand{\arraystretch}{1.25}
+\setlist{itemsep=0.15em,topsep=0.3em}
+\captionsetup{font=small,labelfont=bf}
+\pagestyle{fancy}\fancyhf{}
+\fancyhead[L]{\small\color{awsnavy}CloudOps Manager -- AWS Architecture Project Report}
+\fancyhead[R]{\small\color{awsnavy}\nouppercase{\leftmark}}
+\fancyfoot[C]{\small\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+\fancypagestyle{plain}{\fancyhf{}\fancyfoot[C]{\small\thepage}\renewcommand{\headrulewidth}{0pt}}
+\lstset{basicstyle=\ttfamily\footnotesize,backgroundcolor=\color{lightgrey},frame=single,rulecolor=\color{lightgrey},breaklines=true,columns=fullflexible,keepspaces=true}
+\newtcolorbox{note}[1][]{colback=awsorange!6,colframe=awsorange,boxrule=0.6pt,arc=2pt,left=6pt,right=6pt,top=4pt,bottom=4pt,fonttitle=\bfseries,#1}
+\newcommand{\code}[1]{\texttt{\small #1}}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\rowcolors{2}{rowgrey}{white}
+
+\begin{document}
+%-------------------------------------------------------------- Title page
+\begin{titlepage}
+\thispagestyle{empty}
+\vspace*{2.2cm}
+{\color{awsorange}\bfseries\large AWS Architectures Module -- Project Report\par}
+\vspace{0.6cm}
+{\bfseries\fontsize{34}{40}\selectfont\color{awsnavy} CloudOps Manager\par}
+\vspace{0.4cm}
+{\Large\color{awsnavy} A highly available and scalable AWS architecture\\ for a cloud infrastructure management platform\par}
+\vspace{1.2cm}
+{\color{awsorange}\rule{\textwidth}{1.5pt}}
+\vspace{0.8cm}
+
+\begin{tabularx}{\textwidth}{@{}>{\bfseries}p{3.4cm}Y@{}}
+\rowcolors{1}{white}{white}
+Group & Mohamed Aziz El Hamrouni, Hela Oueslati, Youssef\\
+Region & eu-west-3 (Paris), two Availability Zones\\
+Framework & AWS Well-Architected Framework\\
+Deliverables & This report (PDF); editable diagram \path{CloudOps-AWS-HA-Architecture.drawio}; infrastructure-as-code script \path{deploy/aws/deploy.py} (boto3)\\
+Date & January 2027\\
+\end{tabularx}
+\vfill
+{\small\color{gray} The architecture diagram was created with draw.io (diagrams.net) using the official AWS Architecture Icons.}
+\end{titlepage}
+
+\begin{abstract}
+\thispagestyle{plain}
+\noindent CloudOps Manager is a web platform for managing projects, servers, applications, monitoring and alerts. This report describes the AWS architecture designed to host it in production. The application is stateless and containerised; it runs on an Auto Scaling group of EC2 instances spread over two Availability Zones behind an Application Load Balancer, with an encrypted Amazon RDS for PostgreSQL database in Multi-AZ mode, private subnets, a NAT Gateway per zone, credentials in AWS Secrets Manager and a least-privilege IAM role. The whole environment is created, released and destroyed by a single idempotent boto3 script.
+
+The report documents the proposed solution, the role of every AWS service and their interactions, and justifies the architectural decisions against the five requested pillars: high availability, scalability, reliability, security and cost optimization. Failure scenarios, recovery procedures, deployment steps, cost estimate and limitations are presented explicitly.
+\end{abstract}
+
+\tableofcontents
+
+%-------------------------------------------------------------- 1
+\chapter{Introduction and requirements}
+\section{The proposed project}
+\textbf{CloudOps Manager} lets DevOps teams manage their cloud infrastructure from one place: projects with DEV, STAGING and PROD environments, servers, deployed applications, resource monitoring and alerting. The solution is made of:
+\begin{itemize}
+  \item a \textbf{Next.js} frontend (React, TypeScript);
+  \item a \textbf{NestJS} REST API with JWT authentication, role-based access control (Admin, DevOps, Viewer), input validation and Swagger documentation;
+  \item a \textbf{PostgreSQL 16} database accessed through Prisma;
+  \item \textbf{Docker} images: the same images run on a developer PC with Docker Desktop (\code{docker compose}) and on AWS, where an AWS variant of the Compose file pulls them from Amazon ECR and connects to Amazon RDS.
+\end{itemize}
+
+\section{Compliance with the module requirements}
+Table~\ref{tab:compliance} maps each requirement of the module document to the part of this report that addresses it.
+\begin{table}[H]
+\centering\small
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{7.6cm}Y}
+\toprule
+\textbf{Requirement} & \textbf{Addressed in}\\
+\midrule
+Architecture diagram made with Draw.io, official AWS Architecture Icons, components and interactions & Chapter~\ref{ch:arch}, Figure~\ref{fig:arch}, file \code{.drawio}\\
+Introduction and description of the proposed project & Sections~1.1 and~\ref{sec:problem}\\
+Problem solved and main functionalities & Section~\ref{sec:problem}\\
+AWS services used and their respective roles & Chapter~\ref{ch:services}\\
+How the services interact to deliver the solution & Chapter~\ref{ch:interact}\\
+High availability: remains operational if components fail & Sections~\ref{sec:ha} and~\ref{sec:failures}\\
+Scalability: increasing workloads and traffic & Section~\ref{sec:scal}\\
+Reliability: fault tolerance and recovery mechanisms & Sections~\ref{sec:rel} and~\ref{sec:recovery}\\
+Security: best practices and least privilege & Section~\ref{sec:sec} and Table~\ref{tab:sg}\\
+Cost optimization & Section~\ref{sec:cost} and Chapter~\ref{ch:cost}\\
+Report quality and documented architectural decisions & Chapter~\ref{ch:decisions}, Chapter~\ref{ch:limits}\\
+\bottomrule
+\end{tabularx}
+\caption{Traceability between the module requirements and the report.}\label{tab:compliance}
+\end{table}
+
+\section{Problem and main functionalities}\label{sec:problem}
+\textbf{Problem.} Teams that operate several projects on many servers (different providers and regions) lose time and visibility: there is no single inventory, no common view of machine load, alerts are discovered late and access rights are unclear. A tool of this kind is itself critical: if it is down during an incident, the team is blind exactly when it needs it. It must therefore be \textbf{highly available}, absorb a growing number of users and monitored servers (\textbf{scalability}), recover from failures (\textbf{reliability}) and protect sensitive data (\textbf{security}).
+
+\textbf{Main functionalities}
+\begin{itemize}
+  \item Authentication (JWT) and three roles with route guards: Admin (everything), DevOps (create, update, handle alerts), Viewer (read-only).
+  \item Projects with environments and team members; servers (provider, region, IP, CPU, RAM, storage); applications per server and environment with status and version.
+  \item Monitoring: CPU, RAM and disk metrics every minute (simulated collection in this version, replaceable by a real agent), history charts and availability over 24 hours and 7 days.
+  \item Alerting: configurable rules (metric, operator, threshold, severity), automatic incidents, acknowledge and resolve workflow.
+  \item Dashboard with key indicators and fleet health, CSV export, dark and light themes, responsive interface.
+  \item REST API with 44 endpoints, pagination, filters and Swagger documentation.
+\end{itemize}
+
+%-------------------------------------------------------------- 2
+\chapter{Architecture overview}\label{ch:arch}
+\section{Architecture in brief}
+Figure~\ref{fig:arch} (next page) shows the production architecture; its main elements are described below.
+
+\begin{description}[leftmargin=0pt,style=unboxed,font=\bfseries]
+  \item[Network.] One VPC (10.0.0.0/16) spread over two Availability Zones. Each zone has three subnets: public (NAT Gateway), private application (EC2 instances) and private database (RDS). Only the load balancer is reachable from the Internet.
+  \item[Entry point.] Users reach an Application Load Balancer through the Internet Gateway, optionally through a Route~53 alias record and an ACM certificate for HTTPS. Listener rules send \code{/} to the frontend (port 3000) and \code{/api/*} to the backend (port 3001); health checks use \code{/healthz} and \code{/api/health}.
+  \item[Compute.] An Auto Scaling group keeps at least two EC2 instances, one per zone, and can grow to four. Each instance runs the frontend and backend containers.
+  \item[Data.] Amazon RDS for PostgreSQL in Multi-AZ mode: a synchronous standby in the second zone takes over automatically if the primary fails.
+  \item[Supporting services.] ECR (images), Secrets Manager (credentials), IAM (instance role), Systems Manager (deployment and shell access without SSH), CloudWatch and SNS (logs, metrics, alarms, e-mail), S3 (scripts and backups) and the optional CloudTrail and Budgets.
+\end{description}
+
+\section{Architecture diagram}
+Figure~\ref{fig:arch} shows the production architecture. The editable source is provided as the draw.io file
+\begin{center}\path{CloudOps-AWS-HA-Architecture.drawio}\end{center}
+
+\begin{landscape}
+\begin{figure}[p]
+\centering
+\includegraphics[width=0.93\linewidth,height=0.78\textheight,keepaspectratio]{architecture.png}
+\caption{Production architecture in eu-west-3 over two Availability Zones (draw.io, official AWS Architecture Icons). [opt.] marks components enabled by configuration.}\label{fig:arch}
+\end{figure}
+\end{landscape}
+
+%-------------------------------------------------------------- 3
+\chapter{AWS services and their roles}\label{ch:services}
+\begin{longtable}{>{\raggedright\arraybackslash}p{3.3cm}>{\raggedright\arraybackslash}p{4.9cm}>{\raggedright\arraybackslash}p{6.4cm}}
+\caption{AWS services used, their role and configuration.}\label{tab:services}\\
+\toprule \textbf{Service} & \textbf{Role in the solution} & \textbf{Configuration in this project}\\ \midrule \endfirsthead
+\toprule \textbf{Service} & \textbf{Role} & \textbf{Configuration}\\ \midrule \endhead
+Amazon VPC, subnets, route tables & Isolated network; separation of public, application and data tiers & 10.0.0.0/16; two AZ with three subnets each; private tiers have no route from the Internet\\
+Internet Gateway & Internet access for the public tier & Attached to the VPC; used by the ALB and the NAT Gateways\\
+NAT Gateway (two) & Outbound-only access for private instances (image pull, Systems Manager, CloudWatch) & One per AZ, so that the loss of a zone does not cut the other one off\\
+Application Load Balancer & HTTP(S) entry point, path-based routing, health checks, traffic distribution across zones & \code{/} to frontend :3000, \code{/api/*} to backend :3001; deregistration delay 30~s; TLS 1.2/1.3 policy when a domain is configured\\
+Amazon EC2 and Launch Template & Run the frontend and backend containers & t3.small (Graviton types supported); IMDSv2 required; no SSH key pair; encrypted root volume\\
+EC2 Auto Scaling & Self-healing and elasticity across the two zones & min 2, desired 2, max 4; target tracking on average CPU 60~\%; ELB health check after the first release\\
+Amazon RDS for PostgreSQL 16 & Managed relational database & Multi-AZ standby; gp3; storage encrypted; not publicly accessible; 7-day automated backups\\
+Amazon ECR & Private registry for the images & Lifecycle policy keeps the 10 most recent images; instances pull through their IAM role\\
+AWS Secrets Manager & Database password and JWT secret & Generated by the script; read at startup; never stored in code or images\\
+AWS IAM & Least-privilege instance role & Inline policy limited to the project's resources, plus the AWS-managed policies for Systems Manager and the CloudWatch agent (Section~\ref{sec:sec})\\
+AWS Systems Manager & Remote deployment (Run Command) and shell (Session Manager) & Replaces SSH: port 22 is not open\\
+Amazon CloudWatch & Container logs, system and memory metrics, seven alarms & See Table~\ref{tab:alarms}\\
+Amazon SNS & E-mail notification of alarms & Topic subscribed with the team address\\
+Amazon S3 & Deployment scripts and nightly database dumps & Encrypted (AES-256); public access blocked; backups expire after 30 days\\
+Route 53 and ACM [opt.] & Friendly name and HTTPS certificate & Enabled when a domain name and a hosted zone are provided\\
+CloudTrail and AWS Budgets [opt.] & API audit trail and monthly cost alert & Enabled in the configuration file\\
+\bottomrule
+\end{longtable}
+
+%-------------------------------------------------------------- 4
+\chapter{How the services interact}\label{ch:interact}
+\section{A user request}
+\begin{enumerate}
+  \item The browser resolves the name (Route~53 alias, or the DNS name of the ALB) and connects to the ALB through the Internet Gateway.
+  \item The ALB selects a healthy target in either zone. Pages and static files come from the Next.js container; calls to \code{/api/*} go to the NestJS container.
+  \item NestJS validates the JWT, applies the role guard and queries PostgreSQL on the RDS primary (port 5432, allowed only from the instances' security group).
+  \item The response returns along the same path. Instances are stateless (JWT, no server-side session), so any instance can serve any request.
+\end{enumerate}
+
+\section{Scheduled monitoring job}
+Every minute the backend generates the metrics of the registered servers and evaluates the alert rules. With several instances this job must not run twice, so it is protected by a \textbf{PostgreSQL advisory lock}: the first instance that obtains the lock does the work and the others skip the cycle. This prevents duplicated metrics and duplicated alerts when the Auto Scaling group has more than one instance.
+
+\section{Deployment and release}
+\begin{itemize}
+  \item \code{deploy} creates the infrastructure in dependency order: VPC and subnets, security groups, ECR, S3, secrets, IAM, RDS, ALB and rules, launch template, Auto Scaling group, alarms and SNS.
+  \item \code{release} builds the images, pushes them to ECR and stores the release tag in an SSM parameter. Systems Manager then runs the deployment on the instances \textbf{one at a time} (rolling update): the others keep serving through the ALB. The deployment script checks the health endpoints and returns to the previous release if the new one is unhealthy.
+  \item Instances created later by Auto Scaling read the current release tag from SSM at boot and start the same version.
+  \item \code{rollback}, \code{backup}, \code{status} and \code{destroy} complete the lifecycle; \code{destroy} removes every resource and stops billing.
+\end{itemize}
+
+\section{Observability}
+The CloudWatch agent ships container logs and memory metrics. Alarms publish to SNS, which e-mails the team. The Auto Scaling target-tracking policy uses the CPU metric of the group to add or remove instances.
+
+%-------------------------------------------------------------- 5
+\chapter[Well-Architected alignment]{Alignment with the Well-Architected Framework}\label{ch:wa}
+\section{High availability}\label{sec:ha}
+Every tier spans two Availability Zones: at least one EC2 instance per zone behind the load balancer, a Multi-AZ database with automatic failover, a NAT Gateway per zone and load balancer nodes in both public subnets. The loss of an instance, of a zone or of the database primary does not stop the service (Table~\ref{tab:failures}).
+
+\section{Scalability}\label{sec:scal}
+\begin{itemize}
+  \item The frontend and backend are \textbf{stateless} (JWT, no local session), which allows horizontal scaling.
+  \item A \textbf{target-tracking policy} on average CPU (60~\%) adds instances up to four and removes them when the load drops; the ALB spreads traffic over new instances automatically.
+  \item The scheduled job is lock-protected, so scaling out never duplicates work.
+  \item The database scales vertically (instance class, storage); read replicas and a connection pooler are the next step for larger loads.
+\end{itemize}
+
+\section{Reliability}\label{sec:rel}
+\begin{itemize}
+  \item ELB health checks (15~s interval, two successes to become healthy, three failures to become unhealthy) and replacement of failed instances by Auto Scaling.
+  \item RDS automated backups (7 days, point-in-time restore) and a nightly \code{pg\_dump} stored in S3; only one instance performs the nightly dump.
+  \item Rolling releases with automatic rollback; infrastructure as code gives a reproducible rebuild; the deployment script is idempotent and can be re-run after an interruption.
+  \item Seven CloudWatch alarms notify the team by e-mail (Table~\ref{tab:alarms}).
+\end{itemize}
+
+\begin{table}[H]
+\centering\small
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{3.4cm}>{\raggedright\arraybackslash}p{4.3cm}Y}
+\toprule \textbf{Alarm} & \textbf{Metric} & \textbf{Condition}\\ \midrule
+backend-unhealthy & ALB UnHealthyHostCount (backend target group) & At least one unhealthy target\\
+frontend-unhealthy & ALB UnHealthyHostCount (frontend target group) & At least one unhealthy target\\
+alb-5xx & ALB 5XX error count & Sum above 10\\
+ec2-cpu & EC2 CPUUtilization (Auto Scaling group) & Average above 80~\%\\
+ec2-memory & Memory used (CloudOps namespace) & Average above 85~\%\\
+rds-cpu & RDS CPUUtilization & Average above 80~\%\\
+rds-storage & RDS FreeStorageSpace & Below a minimum free-space threshold\\
+\bottomrule
+\end{tabularx}
+\caption{CloudWatch alarms created by the deployment script.}\label{tab:alarms}
+\end{table}
+
+\section{Security}\label{sec:sec}
+\begin{itemize}
+  \item \textbf{Network isolation.} Instances and database are in private subnets; the database is not publicly accessible. Only the ALB accepts Internet traffic.
+  \item \textbf{Chained security groups} (Table~\ref{tab:sg}): each tier accepts traffic only from the tier in front of it.
+  \item \textbf{Least privilege.} The instance role has an inline policy restricted to this project's resources: ECR pull on the project repositories, \code{GetSecretValue} on the project secrets, read and write on one S3 bucket, \code{GetParameter} under the project's SSM path and CloudWatch Logs. Two AWS-managed policies (Systems Manager core and CloudWatch agent) complete it. There are no administrator rights and no access keys on the servers. The CloudWatch Logs actions are not restricted to a specific log group, which is a possible tightening.
+  \item \textbf{No SSH.} Port 22 is closed; administration goes through Systems Manager Session Manager. Instance metadata requires IMDSv2.
+  \item \textbf{Secrets and encryption.} Credentials are in Secrets Manager; RDS storage, S3 objects and EBS volumes are encrypted at rest; the HTTPS listener uses a TLS 1.2/1.3 security policy when a domain is configured; CloudTrail is available as an option.
+  \item \textbf{Application level.} Password hashing with bcrypt, JWT, role guards and whitelist input validation.
+\end{itemize}
+\begin{table}[H]
+\centering\small
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{3cm}>{\raggedright\arraybackslash}p{5cm}Y}
+\toprule \textbf{Security group} & \textbf{Inbound rule} & \textbf{Source}\\ \midrule
+ALB & TCP 80 (and 443 with a domain) & Internet\\
+EC2 instances & TCP 3000 and 3001 & ALB security group only\\
+RDS & TCP 5432 & EC2 security group only\\
+\bottomrule
+\end{tabularx}
+\caption{Security group chain.}\label{tab:sg}
+\end{table}
+
+\section{Cost optimization}\label{sec:cost}
+Small burstable instances (t3.small, Graviton option), gp3 storage, lifecycle rules on ECR and S3, a Budgets alert and a single command to destroy the environment after a demonstration. Configuration switches trade availability for cost in test environments: one NAT Gateway, one instance, a single-AZ database or a no-NAT mode.
+
+\section{Operational excellence and performance efficiency}
+Everything is code (boto3 and Docker), logs and metrics are centralised, the deployment logic is tested offline with a simulated AWS session (eight test cases covering the high-availability settings, idempotence, rollback and destruction), and the routing, managed database and Graviton option support performance efficiency.
+
+\section{Failure scenarios}\label{sec:failures}
+\begin{table}[H]
+\centering\small
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{3.5cm}>{\raggedright\arraybackslash}p{6.2cm}Y}
+\toprule \textbf{Failure} & \textbf{What happens} & \textbf{Impact}\\ \midrule
+An EC2 instance crashes & The ALB stops routing to it after about 45~s; Auto Scaling launches a replacement from the launch template & None or short degradation; the other instance serves\\
+An Availability Zone is lost & The other zone keeps serving; RDS fails over to the standby; Auto Scaling rebuilds capacity in the remaining zone & Short database interruption (typically one to two minutes)\\
+RDS primary fails & The standby is promoted; the endpoint DNS name stays the same & Brief connection errors, then the application reconnects\\
+A NAT Gateway fails & Running instances keep serving (inbound traffic uses the ALB); the other zone keeps outbound access & No user impact; new instances in that zone wait for recovery\\
+Bad release & The health check fails on the first updated instance and the script rolls back; the other instances were never changed & None\\
+Traffic spike & Average CPU above 60~\% makes Auto Scaling add instances, up to four & Latency remains stable\\
+\bottomrule
+\end{tabularx}
+\caption{Failure scenarios and system behaviour.}\label{tab:failures}
+\end{table}
+
+\section{Recovery objectives and procedures}\label{sec:recovery}
+\begin{table}[H]
+\centering\small
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{3.4cm}>{\raggedright\arraybackslash}p{5.2cm}Y}
+\toprule \textbf{Scenario} & \textbf{Design target} & \textbf{Mechanism and procedure}\\ \midrule
+Component or AZ failure & Service continues; database failover typically one to two minutes & Multi-AZ RDS, Auto Scaling over two AZ, ALB health checks\\
+Data corruption or deletion & Restore to any point in the 7-day window (recovery point of a few minutes) & RDS point-in-time restore to a new instance, then switch the endpoint\\
+Logical database loss & Up to 24 hours of data with the nightly dump & Custom-format \code{pg\_dump} in S3 (30-day retention), restored with \code{pg\_restore}\\
+Loss of the environment & Rebuilt in about 20 minutes & \code{deploy.py deploy}, then \code{release}, then database restore\\
+Failed release & Immediate & Automatic rollback to the previous release tag; manual \code{rollback} command\\
+\bottomrule
+\end{tabularx}
+\caption{Recovery objectives (design targets to be confirmed by a test on a real account).}\label{tab:recovery}
+\end{table}
+
+%-------------------------------------------------------------- 6
+\chapter{Architectural decisions}\label{ch:decisions}
+\begin{longtable}{>{\raggedright\arraybackslash}p{3.5cm}>{\raggedright\arraybackslash}p{3.6cm}>{\raggedright\arraybackslash}p{7.5cm}}
+\caption{Main architectural decisions, alternatives and rationale.}\label{tab:decisions}\\
+\toprule \textbf{Decision} & \textbf{Alternatives} & \textbf{Rationale}\\ \midrule \endfirsthead
+\toprule \textbf{Decision} & \textbf{Alternatives} & \textbf{Rationale}\\ \midrule \endhead
+Application Load Balancer & Network Load Balancer; one public instance & Layer-7 path routing (\code{/} and \code{/api/*}), HTTP health checks per target group, TLS termination and distribution across zones\\
+EC2 with Docker in an Auto Scaling group & ECS Fargate, EKS, Elastic Beanstalk, Lambda & Same containers as on the developer PC, simple to explain and debug, full control. ECS Fargate is listed as a future step to remove server management\\
+Two Availability Zones, one instance per zone at least & Single AZ; three AZ & Survives the loss of a zone at reasonable cost; a third zone adds cost without a benefit at this scale\\
+RDS PostgreSQL Multi-AZ & PostgreSQL in a container on EC2; Aurora; DynamoDB & Relational model required by the application; managed backups, patching and automatic failover; Aurora is more expensive for this load\\
+Three subnet tiers, private instances and database & Public instances & Only the ALB is exposed; instances and database cannot be reached directly from the Internet\\
+One NAT Gateway per zone & One shared NAT; public instances; endpoints only & No single point of failure for outbound traffic; a single NAT saves about 35~USD per month and is available by configuration\\
+Systems Manager instead of SSH & Bastion host; SSH keys & No open port 22, no key to protect, audited sessions and remote commands\\
+Secrets Manager & Variables in code; plain SSM parameters & Encrypted storage, access controlled by IAM, secrets never in images or the repository\\
+Target tracking on CPU 60~\% & Step or scheduled scaling & Simple, self-adjusting policy that keeps headroom; suited to a stateless web tier\\
+boto3 script & CloudFormation; Terraform; console & Requested by the course; readable step by step; idempotent and resumable; removable with one command\\
+t3.small and gp3 & Larger or fixed-performance types & Low and predictable cost for a modest load; the type is a configuration value\\
+\bottomrule
+\end{longtable}
+
+%-------------------------------------------------------------- 7
+\chapter{Deployment}\label{ch:deploy}
+\section{Local run}
+The same application starts on a PC with Docker Desktop: \code{docker compose up --build} launches PostgreSQL, the backend and the frontend (\url{http://localhost:3000}; Swagger on \url{http://localhost:3001/api/docs}).
+
+\section{AWS deployment}
+Prerequisites: an AWS account, credentials configured with \code{aws configure}, Python 3.10 or later and Docker.
+\begin{lstlisting}
+cd deploy/aws
+python -m venv .venv
+.venv\Scripts\activate            (Windows)
+pip install -r requirements.txt
+copy config.example.json config.json      (set alert_email)
+python deploy.py plan             # resources and estimated cost
+python deploy.py deploy           # network, RDS, ALB, Auto Scaling, alarms
+python deploy.py release          # build, push to ECR, rolling deployment
+python deploy.py create-admin --email admin@example.com
+python deploy.py status
+python deploy.py destroy          # removes everything, stops billing
+\end{lstlisting}
+
+\begin{table}[H]
+\centering\small
+\begin{tabularx}{\textwidth}{>{\ttfamily\raggedright\arraybackslash}p{5cm}>{\ttfamily}p{2.8cm}Y}
+\toprule \textbf{Setting} & \textbf{Default} & \textbf{Meaning}\\ \midrule
+asg\_min / desired / max & 2 / 2 / 4 & Instances over two AZ and the scaling range\\
+db\_multi\_az & true & Synchronous standby in the second AZ\\
+nat\_per\_az & true & One NAT Gateway per zone\\
+instance\_type & t3.small & Instance size (for example t4g.small for Graviton)\\
+db\_instance\_class & db.t3.micro & Database size\\
+db\_backup\_days & 7 & Automated backup retention\\
+domain\_name, hosted\_zone\_id & empty & Enable the Route 53 alias and HTTPS with ACM\\
+\bottomrule
+\end{tabularx}
+\caption{Main configuration values of the deployment script.}
+\end{table}
+
+\section{Verification plan}
+After \code{release}: (1) \code{/api/health} answers OK; (2) the login works; (3) both instances are healthy in the target groups; (4) stopping one instance from the console does not interrupt the application and Auto Scaling replaces it; (5) a CPU load (or a lowered scaling target) makes Auto Scaling add an instance; (6) the RDS failover can be triggered from the console (reboot with failover) to observe the switch to the standby.
+
+%-------------------------------------------------------------- 8
+\chapter{Cost estimate}\label{ch:cost}
+The figures below are orders of magnitude from public on-demand prices for an environment left running 24/7. They must be validated with the AWS Pricing Calculator for eu-west-3 before any commitment.
+\begin{table}[H]
+\centering\small
+\begin{tabularx}{\textwidth}{Yr}
+\toprule \textbf{Component} & \textbf{Monthly cost (USD)}\\ \midrule
+Two EC2 t3.small instances & 40 -- 45\\
+RDS db.t3.micro Multi-AZ, 20~GB & 25 -- 30\\
+Two NAT Gateways (plus data) & 70 -- 75\\
+Application Load Balancer & 18 -- 20\\
+ECR, S3, CloudWatch, Secrets Manager, SNS & 5 -- 10\\
+\midrule
+\textbf{Total, high-availability profile} & \textbf{about 160}\\
+\bottomrule
+\end{tabularx}
+\caption{Indicative monthly cost.}
+\end{table}
+Cost levers: a one-NAT or no-NAT profile (saves 35 to 70~USD), a single instance with a single-AZ database for tests (about 60 to 70~USD in total), Graviton instances and, above all, \code{destroy} after each demonstration: a two-hour demonstration costs from a few cents to about one dollar.
+
+%-------------------------------------------------------------- 9
+\chapter{Limitations and future work}\label{ch:limits}
+\begin{note}[title=Validation status]
+The deployment script is verified offline with a simulated AWS session (resource order, idempotence, high-availability settings, rollback, destruction) and its shell templates are syntax-checked. A complete run on a real AWS account remains to be performed and documented.
+\end{note}
+\begin{itemize}
+  \item \textbf{Monitoring data.} Metrics are generated by the backend; a real collection (HTTP or ICMP probes, or an agent posting to the metrics endpoint) is the natural extension.
+  \item \textbf{HTTPS} requires a domain name (Route~53 and ACM); without it the demonstration uses HTTP on the ALB DNS name.
+  \item \textbf{Database protection.} Deletion protection and a final snapshot are disabled to allow teardown after tests; they should be enabled in production.
+  \item \textbf{Single region.} Disaster recovery in a second region (cross-region replica or snapshot copy, Route~53 failover) is not implemented.
+  \item \textbf{Hardening and evolution:} AWS WAF and CloudFront in front of the ALB, VPC endpoints to reduce NAT traffic, RDS Proxy and read replicas, narrower CloudWatch Logs permissions, and a migration to ECS Fargate to remove instance management.
+\end{itemize}
+
+\chapter{Conclusion}
+The proposed architecture places a stateless, containerised application behind an Application Load Balancer, on an Auto Scaling group spread over two Availability Zones, with a Multi-AZ managed PostgreSQL database, a NAT Gateway per zone, credentials and permissions managed by AWS services, and complete observability. Every component is created and removed by one reproducible script. The design answers the requested pillars --- high availability, scalability, reliability, security and cost optimization --- and documents the trade-offs between resilience and cost.
+
+\begin{thebibliography}{9}
+\bibitem{wa} Amazon Web Services. \emph{AWS Well-Architected Framework}. \url{https://docs.aws.amazon.com/wellarchitected/latest/framework/welcome.html}
+\bibitem{rds} Amazon Web Services. \emph{Amazon RDS Multi-AZ deployments}. \url{https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/Concepts.MultiAZ.html}
+\bibitem{asg} Amazon Web Services. \emph{Amazon EC2 Auto Scaling: target tracking scaling policies}. \url{https://docs.aws.amazon.com/autoscaling/ec2/userguide/as-scaling-target-tracking.html}
+\bibitem{elb} Amazon Web Services. \emph{Elastic Load Balancing: Application Load Balancers}. \url{https://docs.aws.amazon.com/elasticloadbalancing/latest/application/}
+\bibitem{icons} Amazon Web Services. \emph{AWS Architecture Icons}. \url{https://aws.amazon.com/architecture/icons/}
+\end{thebibliography}
+\end{document}
